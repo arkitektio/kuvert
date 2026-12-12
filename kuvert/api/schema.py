@@ -360,6 +360,9 @@ class DescriptorConstraintInput(BaseModel):
 class MailAccountFilter(BaseModel):
     """One linked mailbox: where it lives, how to log in, and how far it is synced.
 
+    A mailbox no longer used is retired (archived): read-only, out of lists, never synced or
+    pushed, its stored mail kept, until it is reinstated.
+
     ``secret`` holds the password (PASSWORD) or the refresh token (XOAUTH2), and
     ``access_token`` the current OAuth access token -- both Fernet-encrypted
     (:mod:`mail.crypto`), never exposed and never written to history rows."""
@@ -389,6 +392,7 @@ class MailAccountFilter(BaseModel):
     search: str | None = None
     provider: ID | None = None
     mine: bool | None = None
+    retired: bool | None = None
     model_config = ConfigDict(
         frozen=True, extra="forbid", populate_by_name=True, use_enum_values=True
     )
@@ -1620,6 +1624,52 @@ class MailFolder(BaseModel):
         type = "MailFolder"
 
 
+class Trash(BaseModel):
+    """Rows trashed together: restorable until purged."""
+
+    typename: Literal["Trash"] = Field(
+        alias="__typename", default="Trash", exclude=True
+    )
+    id: ID
+    root_id: ID = Field(alias="rootId")
+    "The id of the row that was trashed."
+    root_model: str = Field(alias="rootModel")
+    "What was trashed: `mail.Category`, `mail.TaskList`, `mail.Task` or `mail.MailProvider`."
+    contents: Any
+    "How many rows of each model went with it: {'app.Model': 3}."
+    created_at: datetime = Field(alias="createdAt")
+    "When they were trashed."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for Trash"""
+
+        document = "fragment Trash on Trash {\n  id\n  rootId\n  rootModel\n  contents\n  createdAt\n  __typename\n}"
+        name = "Trash"
+        type = "Trash"
+
+
+class Retirement(BaseModel):
+    """A mailbox's retirement: read-only and out of lists until reinstated."""
+
+    typename: Literal["Retirement"] = Field(
+        alias="__typename", default="Retirement", exclude=True
+    )
+    id: ID
+    reason: str
+    "Why it was retired."
+    created_at: datetime = Field(alias="createdAt")
+    "When it was retired."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for Retirement"""
+
+        document = "fragment Retirement on Retirement {\n  id\n  reason\n  createdAt\n  __typename\n}"
+        name = "Retirement"
+        type = "Retirement"
+
+
 class Address(BaseModel):
     """A mail address with its display name."""
 
@@ -1811,7 +1861,7 @@ class ListTask(BaseModel):
     unread_count: int = Field(alias="unreadCount")
     "Unread messages over the task's conversations."
     list: ListTaskList | None = Field(default=None)
-    "The list it is on, if any."
+    "The list the task is on; null: none, or one in the trash."
     model_config = ConfigDict(frozen=True)
 
     class Meta:
@@ -2377,6 +2427,24 @@ class DetailMailAccount(MailAccount, BaseModel):
         type = "MailAccount"
 
 
+class RetiredMailAccount(MailAccount, BaseModel):
+    """A linked mailbox. Private to the member who linked it unless shared (`visibility`)."""
+
+    typename: Literal["MailAccount"] = Field(
+        alias="__typename", default="MailAccount", exclude=True
+    )
+    retirement: Retirement | None = Field(default=None)
+    "Set while the mailbox is retired (read-only, never synced); null while in use."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for RetiredMailAccount"""
+
+        document = "fragment MailProviderRef on MailProvider {\n  id\n  name\n  kind\n  __typename\n}\n\nfragment MailAccount on MailAccount {\n  id\n  name\n  emailAddress\n  displayName\n  provider\n  status\n  visibility\n  protocol\n  authMethod\n  capabilities\n  lastSyncedAt\n  lastError\n  lastErrorCode\n  backfillDone\n  createdAt\n  isOwner\n  canSend\n  syncing\n  unreadCount\n  pendingChanges\n  failedChanges\n  mailProvider {\n    ...MailProviderRef\n    __typename\n  }\n  __typename\n}\n\nfragment Retirement on Retirement {\n  id\n  reason\n  createdAt\n  __typename\n}\n\nfragment RetiredMailAccount on MailAccount {\n  ...MailAccount\n  retirement {\n    ...Retirement\n    __typename\n  }\n  __typename\n}"
+        name = "RetiredMailAccount"
+        type = "MailAccount"
+
+
 class SyncResult(BaseModel):
     """What one mailbox sync did."""
 
@@ -2651,7 +2719,7 @@ class DeleteCategoryMutation(BaseModel):
     """No documentation found for this operation."""
 
     delete_category: ID = Field(alias="deleteCategory")
-    "Delete a category."
+    "Trash a category."
 
     class Arguments(BaseModel):
         """Arguments for DeleteCategory"""
@@ -2684,6 +2752,77 @@ class UpdateMailFolderMutation(BaseModel):
         """Meta class for UpdateMailFolder"""
 
         document = "fragment MailFolder on MailFolder {\n  id\n  path\n  name\n  role\n  selectable\n  syncEnabled\n  existsOnServer\n  totalCount\n  unreadCount\n  serverUnreadCount\n  keywordsAllowed\n  backfillDone\n  lastSyncedAt\n  account {\n    id\n    __typename\n  }\n  __typename\n}\n\nmutation UpdateMailFolder($input: UpdateMailFolderInput!) {\n  updateMailFolder(input: $input) {\n    ...MailFolder\n    __typename\n  }\n}"
+
+
+class RestoreTrashMutation(BaseModel):
+    """Bring every row of a trashing back."""
+
+    restore_trash: ID = Field(alias="restoreTrash")
+    "Bring back what was trashed together; who may delete it may restore it."
+
+    class Arguments(BaseModel):
+        """Arguments for RestoreTrash"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for RestoreTrash"""
+
+        document = "mutation RestoreTrash($id: ID!) {\n  restoreTrash(id: $id)\n}"
+
+
+class PurgeTrashMutation(BaseModel):
+    """Delete a trashing's rows for good (a KEYWORD category's keyword leaves the server if its
+    trashing asked). Admins only."""
+
+    purge_trash: ID = Field(alias="purgeTrash")
+    "Admins: delete what was trashed for good (a KEYWORD category's keyword leaves the server if its trashing asked)."
+
+    class Arguments(BaseModel):
+        """Arguments for PurgeTrash"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for PurgeTrash"""
+
+        document = "mutation PurgeTrash($id: ID!) {\n  purgeTrash(id: $id)\n}"
+
+
+class RetireMailAccountMutation(BaseModel):
+    """Retire a mailbox you no longer use: read-only, not synced, out of lists, its stored mail
+    and attachments in the archive tier. Not mail's own Archive folder."""
+
+    retire_mail_account: RetiredMailAccount = Field(alias="retireMailAccount")
+    "Retire a mailbox no longer used (owner only): read-only, out of lists, never synced. Not the mail Archive folder."
+
+    class Arguments(BaseModel):
+        """Arguments for RetireMailAccount"""
+
+        id: ID
+        reason: str | None = Field(default=None)
+
+    class Meta:
+        """Meta class for RetireMailAccount"""
+
+        document = "fragment MailProviderRef on MailProvider {\n  id\n  name\n  kind\n  __typename\n}\n\nfragment MailAccount on MailAccount {\n  id\n  name\n  emailAddress\n  displayName\n  provider\n  status\n  visibility\n  protocol\n  authMethod\n  capabilities\n  lastSyncedAt\n  lastError\n  lastErrorCode\n  backfillDone\n  createdAt\n  isOwner\n  canSend\n  syncing\n  unreadCount\n  pendingChanges\n  failedChanges\n  mailProvider {\n    ...MailProviderRef\n    __typename\n  }\n  __typename\n}\n\nfragment Retirement on Retirement {\n  id\n  reason\n  createdAt\n  __typename\n}\n\nfragment RetiredMailAccount on MailAccount {\n  ...MailAccount\n  retirement {\n    ...Retirement\n    __typename\n  }\n  __typename\n}\n\nmutation RetireMailAccount($id: ID!, $reason: String) {\n  retireMailAccount(id: $id, reason: $reason) {\n    ...RetiredMailAccount\n    __typename\n  }\n}"
+
+
+class ReinstateMailAccountMutation(BaseModel):
+    """Make a retired mailbox active again: synced, writable, listed."""
+
+    reinstate_mail_account: RetiredMailAccount = Field(alias="reinstateMailAccount")
+    "Bring a retired mailbox back into use (owner only)."
+
+    class Arguments(BaseModel):
+        """Arguments for ReinstateMailAccount"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for ReinstateMailAccount"""
+
+        document = "fragment MailProviderRef on MailProvider {\n  id\n  name\n  kind\n  __typename\n}\n\nfragment MailAccount on MailAccount {\n  id\n  name\n  emailAddress\n  displayName\n  provider\n  status\n  visibility\n  protocol\n  authMethod\n  capabilities\n  lastSyncedAt\n  lastError\n  lastErrorCode\n  backfillDone\n  createdAt\n  isOwner\n  canSend\n  syncing\n  unreadCount\n  pendingChanges\n  failedChanges\n  mailProvider {\n    ...MailProviderRef\n    __typename\n  }\n  __typename\n}\n\nfragment Retirement on Retirement {\n  id\n  reason\n  createdAt\n  __typename\n}\n\nfragment RetiredMailAccount on MailAccount {\n  ...MailAccount\n  retirement {\n    ...Retirement\n    __typename\n  }\n  __typename\n}\n\nmutation ReinstateMailAccount($id: ID!) {\n  reinstateMailAccount(id: $id) {\n    ...RetiredMailAccount\n    __typename\n  }\n}"
 
 
 class SetMessageFlagsMutation(BaseModel):
@@ -3053,7 +3192,7 @@ class DeleteProviderMutation(BaseModel):
     """No documentation found for this operation."""
 
     delete_provider: ID = Field(alias="deleteProvider")
-    "Admins: remove a provider no mailbox goes through."
+    "Admins: trash a provider no mailbox goes through."
 
     class Arguments(BaseModel):
         """Arguments for DeleteProvider"""
@@ -3106,7 +3245,7 @@ class DeleteTaskListMutation(BaseModel):
     """No documentation found for this operation."""
 
     delete_task_list: ID = Field(alias="deleteTaskList")
-    "Delete a task list; its tasks stay, on no list."
+    "Trash a task list; its tasks show on no list."
 
     class Arguments(BaseModel):
         """Arguments for DeleteTaskList"""
@@ -3246,7 +3385,7 @@ class DeleteTaskMutation(BaseModel):
     """No documentation found for this operation."""
 
     delete_task: ID = Field(alias="deleteTask")
-    "Delete a task."
+    "Trash a task."
 
     class Arguments(BaseModel):
         """Arguments for DeleteTask"""
@@ -3382,7 +3521,7 @@ class ListMailAccountsQuery(BaseModel):
     """No documentation found for this operation."""
 
     mail_accounts: tuple[MailAccount, ...] = Field(alias="mailAccounts")
-    "The mailboxes the caller sees: their own, shared with them, and the organization's."
+    "The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`)."
 
     class Arguments(BaseModel):
         """Arguments for ListMailAccounts"""
@@ -3446,7 +3585,7 @@ class SearchMailAccountsQuery(BaseModel):
     """No documentation found for this operation."""
 
     options: tuple[SearchMailAccountsQueryOptions, ...]
-    "The mailboxes the caller sees: their own, shared with them, and the organization's."
+    "The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`)."
 
     class Arguments(BaseModel):
         """Arguments for SearchMailAccounts"""
@@ -3550,6 +3689,23 @@ class ListMailFoldersQuery(BaseModel):
         document = "fragment MailFolder on MailFolder {\n  id\n  path\n  name\n  role\n  selectable\n  syncEnabled\n  existsOnServer\n  totalCount\n  unreadCount\n  serverUnreadCount\n  keywordsAllowed\n  backfillDone\n  lastSyncedAt\n  account {\n    id\n    __typename\n  }\n  __typename\n}\n\nquery ListMailFolders($filter: MailFolderFilter, $pagination: OffsetPaginationInput) {\n  mailFolders(filters: $filter, pagination: $pagination) {\n    ...MailFolder\n    __typename\n  }\n}"
 
 
+class ListTrashQuery(BaseModel):
+    """What was trashed and the caller may restore."""
+
+    trash: tuple[Trash, ...]
+    "Categories, task lists, tasks and (admins) providers in the trash that the caller may restore, newest first."
+
+    class Arguments(BaseModel):
+        """Arguments for ListTrash"""
+
+        pass
+
+    class Meta:
+        """Meta class for ListTrash"""
+
+        document = "fragment Trash on Trash {\n  id\n  rootId\n  rootModel\n  contents\n  createdAt\n  __typename\n}\n\nquery ListTrash {\n  trash {\n    ...Trash\n    __typename\n  }\n}"
+
+
 class GetMessageQuery(BaseModel):
     """No documentation found for this operation."""
 
@@ -3605,7 +3761,7 @@ class ListMessagesQuery(BaseModel):
     """No documentation found for this operation."""
 
     messages: tuple[ListMessage, ...]
-    "Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable)."
+    "Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation."
 
     class Arguments(BaseModel):
         """Arguments for ListMessages"""
@@ -3653,7 +3809,7 @@ class SearchMessagesQuery(BaseModel):
     """No documentation found for this operation."""
 
     options: tuple[SearchMessagesQueryOptions, ...]
-    "Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable)."
+    "Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation."
 
     class Arguments(BaseModel):
         """Arguments for SearchMessages"""
@@ -3929,7 +4085,7 @@ class ListThreadsQuery(BaseModel):
     """No documentation found for this operation."""
 
     threads: tuple[ListThread, ...]
-    "Conversations of the visible mailboxes (paginated, filterable, orderable)."
+    "Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation."
 
     class Arguments(BaseModel):
         """Arguments for ListThreads"""
@@ -3977,7 +4133,7 @@ class SearchThreadsQuery(BaseModel):
     """No documentation found for this operation."""
 
     options: tuple[SearchThreadsQueryOptions, ...]
-    "Conversations of the visible mailboxes (paginated, filterable, orderable)."
+    "Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation."
 
     class Arguments(BaseModel):
         """Arguments for SearchThreads"""
@@ -4741,7 +4897,7 @@ class KuvertApi:
     ) -> ID:
         """DeleteCategory
 
-        Delete a category.
+        Trash a category.
 
         Args:
             id (ID): No description
@@ -4767,7 +4923,7 @@ class KuvertApi:
     ) -> ID:
         """DeleteCategory
 
-        Delete a category.
+        Trash a category.
 
         Args:
             id (ID): No description
@@ -4832,6 +4988,162 @@ class KuvertApi:
         return self.execute(
             UpdateMailFolderMutation, variables, task=task
         ).update_mail_folder
+
+    async def arestore_trash(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """RestoreTrash
+         Bring every row of a trashing back.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (
+            await self.aexecute(RestoreTrashMutation, variables, task=task)
+        ).restore_trash
+
+    def restore_trash(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """RestoreTrash
+         Bring every row of a trashing back.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(RestoreTrashMutation, variables, task=task).restore_trash
+
+    async def apurge_trash(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """PurgeTrash
+         Delete a trashing's rows for good (a KEYWORD category's keyword leaves the server if its
+         trashing asked). Admins only.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (
+            await self.aexecute(PurgeTrashMutation, variables, task=task)
+        ).purge_trash
+
+    def purge_trash(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """PurgeTrash
+         Delete a trashing's rows for good (a KEYWORD category's keyword leaves the server if its
+         trashing asked). Admins only.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(PurgeTrashMutation, variables, task=task).purge_trash
+
+    async def aretire_mail_account(
+        self,
+        id: IDCoercible,
+        reason: str | None | UnsetType = UNSET,
+        task: TaskLike | None = None,
+    ) -> RetiredMailAccount:
+        """RetireMailAccount
+         Retire a mailbox you no longer use: read-only, not synced, out of lists, its stored mail
+         and attachments in the archive tier. Not mail's own Archive folder.
+
+        Args:
+            id (ID): No description
+            reason (str | None, optional): No description.
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            RetiredMailAccount
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        if reason is not UNSET:
+            variables["reason"] = reason
+        return (
+            await self.aexecute(RetireMailAccountMutation, variables, task=task)
+        ).retire_mail_account
+
+    def retire_mail_account(
+        self,
+        id: IDCoercible,
+        reason: str | None | UnsetType = UNSET,
+        task: TaskLike | None = None,
+    ) -> RetiredMailAccount:
+        """RetireMailAccount
+         Retire a mailbox you no longer use: read-only, not synced, out of lists, its stored mail
+         and attachments in the archive tier. Not mail's own Archive folder.
+
+        Args:
+            id (ID): No description
+            reason (str | None, optional): No description.
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            RetiredMailAccount
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        if reason is not UNSET:
+            variables["reason"] = reason
+        return self.execute(
+            RetireMailAccountMutation, variables, task=task
+        ).retire_mail_account
+
+    async def areinstate_mail_account(
+        self, id: IDCoercible, task: TaskLike | None = None
+    ) -> RetiredMailAccount:
+        """ReinstateMailAccount
+         Make a retired mailbox active again: synced, writable, listed.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            RetiredMailAccount
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (
+            await self.aexecute(ReinstateMailAccountMutation, variables, task=task)
+        ).reinstate_mail_account
+
+    def reinstate_mail_account(
+        self, id: IDCoercible, task: TaskLike | None = None
+    ) -> RetiredMailAccount:
+        """ReinstateMailAccount
+         Make a retired mailbox active again: synced, writable, listed.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            RetiredMailAccount
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(
+            ReinstateMailAccountMutation, variables, task=task
+        ).reinstate_mail_account
 
     async def aset_message_flags(
         self,
@@ -6052,7 +6364,7 @@ class KuvertApi:
     ) -> ID:
         """DeleteProvider
 
-        Admins: remove a provider no mailbox goes through.
+        Admins: trash a provider no mailbox goes through.
 
         Args:
             id (ID): No description
@@ -6070,7 +6382,7 @@ class KuvertApi:
     def delete_provider(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
         """DeleteProvider
 
-        Admins: remove a provider no mailbox goes through.
+        Admins: trash a provider no mailbox goes through.
 
         Args:
             id (ID): No description
@@ -6222,7 +6534,7 @@ class KuvertApi:
     ) -> ID:
         """DeleteTaskList
 
-        Delete a task list; its tasks stay, on no list.
+        Trash a task list; its tasks show on no list.
 
         Args:
             id (ID): No description
@@ -6240,7 +6552,7 @@ class KuvertApi:
     def delete_task_list(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
         """DeleteTaskList
 
-        Delete a task list; its tasks stay, on no list.
+        Trash a task list; its tasks show on no list.
 
         Args:
             id (ID): No description
@@ -6660,7 +6972,7 @@ class KuvertApi:
     async def adelete_task(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
         """DeleteTask
 
-        Delete a task.
+        Trash a task.
 
         Args:
             id (ID): No description
@@ -6678,7 +6990,7 @@ class KuvertApi:
     def delete_task(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
         """DeleteTask
 
-        Delete a task.
+        Trash a task.
 
         Args:
             id (ID): No description
@@ -6993,7 +7305,7 @@ class KuvertApi:
     ) -> tuple[MailAccount, ...]:
         """ListMailAccounts
 
-        The mailboxes the caller sees: their own, shared with them, and the organization's.
+        The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`).
 
         Args:
             filter (MailAccountFilter | None, optional): No description.
@@ -7020,7 +7332,7 @@ class KuvertApi:
     ) -> tuple[MailAccount, ...]:
         """ListMailAccounts
 
-        The mailboxes the caller sees: their own, shared with them, and the organization's.
+        The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`).
 
         Args:
             filter (MailAccountFilter | None, optional): No description.
@@ -7123,7 +7435,7 @@ class KuvertApi:
     ) -> tuple[SearchMailAccountsQueryOptions, ...]:
         """SearchMailAccounts
 
-        The mailboxes the caller sees: their own, shared with them, and the organization's.
+        The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`).
 
         Args:
             search (str | None, optional): No description.
@@ -7158,7 +7470,7 @@ class KuvertApi:
     ) -> tuple[SearchMailAccountsQueryOptions, ...]:
         """SearchMailAccounts
 
-        The mailboxes the caller sees: their own, shared with them, and the organization's.
+        The mailboxes the caller sees: their own, shared with them, and the organization's. Retired ones only when the filters ask (`retired`, `ids`).
 
         Args:
             search (str | None, optional): No description.
@@ -7409,6 +7721,32 @@ class KuvertApi:
             variables["pagination"] = pagination
         return self.execute(ListMailFoldersQuery, variables, task=task).mail_folders
 
+    async def alist_trash(self, task: TaskLike | None = None) -> tuple[Trash, ...]:
+        """ListTrash
+         What was trashed and the caller may restore.
+
+        Args:
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Trash]
+        """
+        variables: dict[str, builtins.object] = {}
+        return (await self.aexecute(ListTrashQuery, variables, task=task)).trash
+
+    def list_trash(self, task: TaskLike | None = None) -> tuple[Trash, ...]:
+        """ListTrash
+         What was trashed and the caller may restore.
+
+        Args:
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Trash]
+        """
+        variables: dict[str, builtins.object] = {}
+        return self.execute(ListTrashQuery, variables, task=task).trash
+
     async def aget_message(
         self, id: IDCoercible, task: TaskLike | None = None
     ) -> Message:
@@ -7500,7 +7838,7 @@ class KuvertApi:
     ) -> tuple[ListMessage, ...]:
         """ListMessages
 
-        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable).
+        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             filter (MessageFilter | None, optional): No description.
@@ -7529,7 +7867,7 @@ class KuvertApi:
     ) -> tuple[ListMessage, ...]:
         """ListMessages
 
-        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable).
+        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             filter (MessageFilter | None, optional): No description.
@@ -7603,7 +7941,7 @@ class KuvertApi:
     ) -> tuple[SearchMessagesQueryOptions, ...]:
         """SearchMessages
 
-        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable).
+        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             search (str | None, optional): No description.
@@ -7636,7 +7974,7 @@ class KuvertApi:
     ) -> tuple[SearchMessagesQueryOptions, ...]:
         """SearchMessages
 
-        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable).
+        Messages of the visible mailboxes (paginated, filterable — `search` also matches by meaning — and orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             search (str | None, optional): No description.
@@ -8264,7 +8602,7 @@ class KuvertApi:
     ) -> tuple[ListThread, ...]:
         """ListThreads
 
-        Conversations of the visible mailboxes (paginated, filterable, orderable).
+        Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             filter (ThreadFilter | None, optional): No description.
@@ -8293,7 +8631,7 @@ class KuvertApi:
     ) -> tuple[ListThread, ...]:
         """ListThreads
 
-        Conversations of the visible mailboxes (paginated, filterable, orderable).
+        Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             filter (ThreadFilter | None, optional): No description.
@@ -8367,7 +8705,7 @@ class KuvertApi:
     ) -> tuple[SearchThreadsQueryOptions, ...]:
         """SearchThreads
 
-        Conversations of the visible mailboxes (paginated, filterable, orderable).
+        Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             search (str | None, optional): No description.
@@ -8400,7 +8738,7 @@ class KuvertApi:
     ) -> tuple[SearchThreadsQueryOptions, ...]:
         """SearchThreads
 
-        Conversations of the visible mailboxes (paginated, filterable, orderable).
+        Conversations of the visible mailboxes (paginated, filterable, orderable). A retired mailbox's only when the filters name it, a folder or a conversation.
 
         Args:
             search (str | None, optional): No description.

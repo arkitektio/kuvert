@@ -1,0 +1,6 @@
+# What was trashed and the caller may restore.
+query ListTrash {
+  trash {
+    ...Trash
+  }
+}

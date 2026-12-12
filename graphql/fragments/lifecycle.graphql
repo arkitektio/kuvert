@@ -1,0 +1,20 @@
+fragment Trash on Trash {
+  id
+  rootId
+  rootModel
+  contents
+  createdAt
+}
+
+fragment Retirement on Retirement {
+  id
+  reason
+  createdAt
+}
+
+fragment RetiredMailAccount on MailAccount {
+  ...MailAccount
+  retirement {
+    ...Retirement
+  }
+}

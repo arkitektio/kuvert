@@ -1,0 +1,25 @@
+# Bring every row of a trashing back.
+mutation RestoreTrash($id: ID!) {
+  restoreTrash(id: $id)
+}
+
+# Delete a trashing's rows for good (a KEYWORD category's keyword leaves the server if its
+# trashing asked). Admins only.
+mutation PurgeTrash($id: ID!) {
+  purgeTrash(id: $id)
+}
+
+# Retire a mailbox you no longer use: read-only, not synced, out of lists, its stored mail
+# and attachments in the archive tier. Not mail's own Archive folder.
+mutation RetireMailAccount($id: ID!, $reason: String) {
+  retireMailAccount(id: $id, reason: $reason) {
+    ...RetiredMailAccount
+  }
+}
+
+# Make a retired mailbox active again: synced, writable, listed.
+mutation ReinstateMailAccount($id: ID!) {
+  reinstateMailAccount(id: $id) {
+    ...RetiredMailAccount
+  }
+}
