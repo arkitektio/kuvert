@@ -37,10 +37,27 @@ if __name__ == "__main__":
     run(app)
 ```
 
-Messages, threads, outgoing mail, mailboxes, tasks and task lists travel between
-actions by id (`@kuvert/message`, `@kuvert/thread`, `@kuvert/outgoingmessage`,
-`@kuvert/mailaccount`, `@kuvert/task`, `@kuvert/tasklist`), so an action can take
-and return them directly, and a trigger on a kuvert signal hands them over.
+Messages, threads, outgoing mail, mailboxes, tasks, task lists and anchors travel
+between actions by id (`@kuvert/message`, `@kuvert/thread`, `@kuvert/outgoingmessage`,
+`@kuvert/mailaccount`, `@kuvert/task`, `@kuvert/tasklist`, `@kuvert/anchor`), so an
+action can take and return them directly, and a trigger on a kuvert signal hands them over.
+
+### Anchors
+
+An anchor marks a span of a message's text as something to act on: a `kind`
+(`address`, `date`, …), the quoted text and a `value` of params. An app sets them
+(`aset_anchors` replaces the ones it set before), and an action asks for a kind by
+requiring `@kuvert/anchor_kind`; orkestrator highlights the span and offers it.
+
+```python
+from typing import Annotated
+from arkitekt import DescriptorOperator, Requires
+from kuvert.api.schema import Anchor
+
+AddressAnchor = Annotated[
+    Anchor, Requires(key="@kuvert/anchor_kind", operator=DescriptorOperator.EQUALS, value="address")
+]
+```
 
 ### From a script
 

@@ -1,0 +1,11 @@
+query GetAnchor($id: ID!) {
+  anchor(id: $id) {
+    ...Anchor
+  }
+}
+
+query ListAnchors($filter: AnchorFilter, $pagination: OffsetPaginationInput) {
+  anchors(filters: $filter, pagination: $pagination) {
+    ...Anchor
+  }
+}

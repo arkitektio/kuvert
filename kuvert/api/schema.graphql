@@ -33,6 +33,99 @@ type Address {
   address: String!
 }
 
+"""
+A span of a message's text an app marked as something to act on (an address, a date), with the params (`value`) an action is handed for it. Found again in the text by its quote: `exact`, with `prefix` and `suffix` around it.
+"""
+type Anchor @key(fields: "id", resolvable: true) @identified(by: "@kuvert/anchor") {
+  id: ID!
+
+  """The mailbox."""
+  account: MailAccount!
+
+  """What the span is (address, date, person…)."""
+  kind: String!
+
+  """How to show it."""
+  label: String!
+
+  """The quoted text."""
+  exact: String!
+
+  """The text just before it."""
+  prefix: String!
+
+  """The text just after it."""
+  suffix: String!
+
+  """The params an action is handed with it."""
+  value: JSON!
+
+  """The app's confidence (0–1)."""
+  confidence: Float
+
+  """When."""
+  createdAt: DateTime!
+
+  """
+  This object's descriptors, a flat mapping of key to value: the facts about it that an action's port can `require` and a trigger can test (e.g. `@kuvert/message_count`). The keys are the ones kuvert declares for this structure, and the values are the ones a signal about the object carries. Empty for a structure that declares none
+  """
+  descriptors: JSON!
+
+  """The client id of the app that set it, if one did."""
+  appClientId: String
+
+  """
+  The message it is in: the newest copy the caller sees, null when none is left.
+  """
+  message: Message
+}
+
+"""
+A span of a message's text an app marked as something to act on (an address, a date), with its params.
+
+Kept under the message key, as categories are, so moves and copies keep it. Found again by
+its quote (``exact`` with some ``prefix`` and ``suffix``), never by offsets: the text and the
+HTML of a mail differ in whitespace.
+"""
+input AnchorFilter {
+  AND: AnchorFilter
+  OR: AnchorFilter
+  NOT: AnchorFilter
+  DISTINCT: Boolean
+  ids: [ID!]
+  message: ID
+  kind: String
+  requires: [DescriptorConstraintInput!]
+}
+
+"""A span of the message's text, and what it is."""
+input AnchorInput {
+  """
+  What the span is, a slug (address, date, person…): what actions match on.
+  """
+  kind: String!
+
+  """
+  The quoted text, as it is in the message's `textBody` (whitespace may differ).
+  """
+  exact: String!
+
+  """Some text just before it, to tell repeats apart."""
+  prefix: String! = ""
+
+  """Some text just after it."""
+  suffix: String! = ""
+
+  """How to show it."""
+  label: String! = ""
+
+  """The params an action is handed with it (none: {})."""
+  value: JSON = null
+
+  """How sure the app is (0–1)."""
+  confidence: Float = null
+}
+
 """A file attached to a message."""
 type Attachment @key(fields: "id", resolvable: true) {
   id: ID!
@@ -1274,6 +1367,9 @@ type Message @key(fields: "id", resolvable: true) @identified(by: "@kuvert/messa
   """How the message here relates to the server."""
   syncState: SyncState!
 
+  """The spans of the text apps marked as something to act on."""
+  anchors: [Anchor!]!
+
   """The sender."""
   sender: Address!
 
@@ -1508,6 +1604,14 @@ type Mutation {
   Push the due changes of several mailboxes now: these, or every visible one with pending changes.
   """
   pushAllMailChanges(accounts: [ID!] = null): [PushResult!]! @auth(required_scopes: ["kuvert_write"], any_role_of: ["kuvert_editor"])
+
+  """
+  Put anchors on a message, replacing the ones the calling app put there before. Each quotes the message's text.
+  """
+  setAnchors(input: SetAnchorsInput!): [Anchor!]! @auth(required_scopes: ["kuvert_write"], any_role_of: ["kuvert_editor"])
+
+  """Remove an anchor."""
+  deleteAnchor(id: ID!): ID! @auth(required_scopes: ["kuvert_write"], any_role_of: ["kuvert_editor"])
 
   """Create a category of a mailbox."""
   createCategory(input: CreateCategoryInput!): Category! @auth(required_scopes: ["kuvert_write"], any_role_of: ["kuvert_editor"])
@@ -1873,6 +1977,14 @@ type Query {
   category(id: ID!): Category! @auth(required_scopes: ["kuvert_read"])
 
   """
+  Anchors in the messages of the visible mailboxes (filter by `message`, `kind`, a port's `requires`).
+  """
+  anchors(filters: AnchorFilter, pagination: OffsetPaginationInput): [Anchor!]! @auth(required_scopes: ["kuvert_read"])
+
+  """An anchor by id."""
+  anchor(id: ID!): Anchor! @auth(required_scopes: ["kuvert_read"])
+
+  """
   Changes made here that have not reached the server yet (pending or failed), oldest first.
   """
   mailChanges(filters: MailChangeFilter, pagination: OffsetPaginationInput): [MailChange!]! @auth(required_scopes: ["kuvert_read"])
@@ -1987,6 +2099,14 @@ type ServerSettings {
   host: String!
   port: Int!
   security: Security!
+}
+
+"""
+The anchors the calling app puts on a message, replacing the ones it put there before.
+"""
+input SetAnchorsInput {
+  message: ID!
+  anchors: [AnchorInput!]!
 }
 
 """
@@ -2656,7 +2776,7 @@ type WorkflowShare {
 
 scalar _Any
 
-union _Entity = Attachment | BigFileStore | Category | MailAccount | MailChange | MailFolder | MailProvider | Message | Organization | OutgoingMessage | Retirement | Task | TaskList | TaskThread | Thread | Trash | User
+union _Entity = Anchor | Attachment | BigFileStore | Category | MailAccount | MailChange | MailFolder | MailProvider | Message | Organization | OutgoingMessage | Retirement | Task | TaskList | TaskThread | Thread | Trash | User
 
 type _Service {
   sdl: String!

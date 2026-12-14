@@ -15,4 +15,5 @@ def test_kuvert_declares_its_client_and_structures() -> None:
         "@kuvert/mailaccount",
         "@kuvert/task",
         "@kuvert/tasklist",
+        "@kuvert/anchor",
     }

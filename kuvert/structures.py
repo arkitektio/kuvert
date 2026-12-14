@@ -8,6 +8,7 @@ from arkitekt_spec.declare.structures.declare import structure
 from arkitekt_spec.declare.widgets import SearchWidget
 
 from kuvert.api.schema import (
+    Anchor,
     DetailMailAccount,
     Message,
     OutgoingMessage,
@@ -66,3 +67,14 @@ async def expand_task(id: str, kuvert: Kuvert) -> Task:
 async def expand_task_list(id: str, kuvert: Kuvert) -> TaskList:
     """A task list, by id."""
     return await kuvert.aget_task_list(id)
+
+
+def _descriptors(anchor: Anchor) -> dict[str, object]:
+    """What the server said of it, fetched with it: never asked for again."""
+    return dict(anchor.descriptors or {})
+
+
+@structure("@kuvert/anchor", describe=_descriptors)
+async def expand_anchor(id: str, kuvert: Kuvert) -> Anchor:
+    """A marked span of a message's text, by id. Ports require its kind (`@kuvert/anchor_kind`)."""
+    return await kuvert.aget_anchor(id)

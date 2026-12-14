@@ -1,0 +1,11 @@
+# Put anchors on a message, replacing the ones this app put there before. Each
+# quotes the message's text (`textBody`); one it does not hold is refused.
+mutation SetAnchors($message: ID!, $anchors: [AnchorInput!]!) {
+  setAnchors(input: { message: $message, anchors: $anchors }) {
+    ...Anchor
+  }
+}
+
+mutation DeleteAnchor($id: ID!) {
+  deleteAnchor(id: $id)
+}

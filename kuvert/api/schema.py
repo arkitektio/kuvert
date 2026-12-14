@@ -250,6 +250,74 @@ class Visibility(str, Enum):
     __str__ = str.__str__
 
 
+class AnchorFilter(BaseModel):
+    """A span of a message's text an app marked as something to act on (an address, a date), with its params.
+
+    Kept under the message key, as categories are, so moves and copies keep it. Found again by
+    its quote (``exact`` with some ``prefix`` and ``suffix``), never by offsets: the text and the
+    HTML of a mail differ in whitespace."""
+
+    and_: "AnchorFilter | None" = Field(
+        validation_alias=AliasChoices("and_", "AND"),
+        serialization_alias="AND",
+        default=None,
+    )
+    or_: "AnchorFilter | None" = Field(
+        validation_alias=AliasChoices("or_", "OR"),
+        serialization_alias="OR",
+        default=None,
+    )
+    not_: "AnchorFilter | None" = Field(
+        validation_alias=AliasChoices("not_", "NOT"),
+        serialization_alias="NOT",
+        default=None,
+    )
+    distinct: bool | None = Field(
+        validation_alias=AliasChoices("distinct", "DISTINCT"),
+        serialization_alias="DISTINCT",
+        default=None,
+    )
+    ids: tuple[ID, ...] | None = None
+    message: ID | None = None
+    kind: str | None = None
+    requires: tuple["DescriptorConstraintInput", ...] | None = None
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", populate_by_name=True, use_enum_values=True
+    )
+
+
+class AnchorInput(BaseModel):
+    """A span of the message's text, and what it is."""
+
+    kind: str = Field(
+        description="What the span is, a slug (address, date, person…): what actions match on."
+    )
+    exact: str = Field(
+        description="The quoted text, as it is in the message's `textBody` (whitespace may differ)."
+    )
+    prefix: Annotated[str | None, GraphQLDefault("")] = Field(
+        default=None, description="Some text just before it, to tell repeats apart."
+    )
+    "Some text just before it, to tell repeats apart.\nDefault: "
+    suffix: Annotated[str | None, GraphQLDefault("")] = Field(
+        default=None, description="Some text just after it."
+    )
+    "Some text just after it.\nDefault: "
+    label: Annotated[str | None, GraphQLDefault("")] = Field(
+        default=None, description="How to show it."
+    )
+    "How to show it.\nDefault: "
+    value: Any | None = Field(
+        default=None, description="The params an action is handed with it (none: {})."
+    )
+    confidence: float | None = Field(
+        default=None, description="How sure the app is (0–1)."
+    )
+    model_config = ConfigDict(
+        frozen=True, extra="forbid", populate_by_name=True, use_enum_values=True
+    )
+
+
 class CategoryFilter(BaseModel):
     """A category of a mailbox, shared by everyone who sees the mailbox.
 
@@ -1347,6 +1415,69 @@ class AuthSession(BaseModel):
         document = "fragment AuthSession on AuthSession {\n  state\n  status\n  finish\n  openUrl\n  expiresAt\n  redirectUrl\n  interval\n  userCode\n  step\n  errorCode\n  errorMessage\n  result {\n    identifier\n    id\n    label\n    __typename\n  }\n  __typename\n}"
         name = "AuthSession"
         type = "AuthSession"
+
+
+class AnchorAccount(BaseModel):
+    """A linked mailbox. Private to the member who linked it unless shared (`visibility`)."""
+
+    typename: Literal["MailAccount"] = Field(
+        alias="__typename", default="MailAccount", exclude=True
+    )
+    id: ID
+    model_config = ConfigDict(frozen=True)
+
+
+class AnchorMessage(BaseModel):
+    """A message in a folder. A copy in another folder is another message with the same `messageId`."""
+
+    typename: Literal["Message"] = Field(
+        alias="__typename", default="Message", exclude=True
+    )
+    id: ID
+    subject: str
+    "The decoded subject."
+    model_config = ConfigDict(frozen=True)
+
+
+class Anchor(BaseModel):
+    """A span of a message's text an app marked as something to act on (an address, a date), with the params (`value`) an action is handed for it. Found again in the text by its quote: `exact`, with `prefix` and `suffix` around it."""
+
+    typename: Literal["Anchor"] = Field(
+        alias="__typename", default="Anchor", exclude=True
+    )
+    id: ID
+    kind: str
+    "What the span is (address, date, person…)."
+    label: str
+    "How to show it."
+    exact: str
+    "The quoted text."
+    prefix: str
+    "The text just before it."
+    suffix: str
+    "The text just after it."
+    value: Any
+    "The params an action is handed with it."
+    confidence: float | None = Field(default=None)
+    "The app's confidence (0–1)."
+    created_at: datetime = Field(alias="createdAt")
+    "When."
+    app_client_id: str | None = Field(default=None, alias="appClientId")
+    "The client id of the app that set it, if one did."
+    descriptors: Any
+    "This object's descriptors, a flat mapping of key to value: the facts about it that an action's port can `require` and a trigger can test (e.g. `@kuvert/message_count`). The keys are the ones kuvert declares for this structure, and the values are the ones a signal about the object carries. Empty for a structure that declares none"
+    account: AnchorAccount
+    "The mailbox."
+    message: AnchorMessage | None = Field(default=None)
+    "The message it is in: the newest copy the caller sees, null when none is left."
+    model_config = ConfigDict(frozen=True)
+
+    class Meta:
+        """Meta class for Anchor"""
+
+        document = "fragment Anchor on Anchor {\n  id\n  kind\n  label\n  exact\n  prefix\n  suffix\n  value\n  confidence\n  createdAt\n  appClientId\n  descriptors\n  account {\n    id\n    __typename\n  }\n  message {\n    id\n    subject\n    __typename\n  }\n  __typename\n}"
+        name = "Anchor"
+        type = "Anchor"
 
 
 class CategoryAccount(BaseModel):
@@ -2668,6 +2799,42 @@ class PushMailChangesMutation(BaseModel):
         document = "fragment PushResult on PushResult {\n  pushed\n  pending\n  failed\n  account {\n    id\n    __typename\n  }\n  __typename\n}\n\nmutation PushMailChanges($account: ID!) {\n  pushMailChanges(account: $account) {\n    ...PushResult\n    __typename\n  }\n}"
 
 
+class SetAnchorsMutation(BaseModel):
+    """Put anchors on a message, replacing the ones this app put there before. Each
+    quotes the message's text (`textBody`); one it does not hold is refused."""
+
+    set_anchors: tuple[Anchor, ...] = Field(alias="setAnchors")
+    "Put anchors on a message, replacing the ones the calling app put there before. Each quotes the message's text."
+
+    class Arguments(BaseModel):
+        """Arguments for SetAnchors"""
+
+        message: ID
+        anchors: list[AnchorInput]
+
+    class Meta:
+        """Meta class for SetAnchors"""
+
+        document = "fragment Anchor on Anchor {\n  id\n  kind\n  label\n  exact\n  prefix\n  suffix\n  value\n  confidence\n  createdAt\n  appClientId\n  descriptors\n  account {\n    id\n    __typename\n  }\n  message {\n    id\n    subject\n    __typename\n  }\n  __typename\n}\n\nmutation SetAnchors($message: ID!, $anchors: [AnchorInput!]!) {\n  setAnchors(input: { message: $message, anchors: $anchors }) {\n    ...Anchor\n    __typename\n  }\n}"
+
+
+class DeleteAnchorMutation(BaseModel):
+    """No documentation found for this operation."""
+
+    delete_anchor: ID = Field(alias="deleteAnchor")
+    "Remove an anchor."
+
+    class Arguments(BaseModel):
+        """Arguments for DeleteAnchor"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for DeleteAnchor"""
+
+        document = "mutation DeleteAnchor($id: ID!) {\n  deleteAnchor(id: $id)\n}"
+
+
 class CreateCategoryMutation(BaseModel):
     """No documentation found for this operation."""
 
@@ -3599,6 +3766,41 @@ class SearchMailAccountsQuery(BaseModel):
         """Meta class for SearchMailAccounts"""
 
         document = "query SearchMailAccounts($search: String, $values: [ID!], $limit: Int = 10, $offset: Int = 0) {\n  options: mailAccounts(\n    filters: { search: $search, ids: $values }\n    pagination: { limit: $limit, offset: $offset }\n  ) {\n    value: id\n    label: emailAddress\n    __typename\n  }\n}"
+
+
+class GetAnchorQuery(BaseModel):
+    """No documentation found for this operation."""
+
+    anchor: Anchor
+    "An anchor by id."
+
+    class Arguments(BaseModel):
+        """Arguments for GetAnchor"""
+
+        id: ID
+
+    class Meta:
+        """Meta class for GetAnchor"""
+
+        document = "fragment Anchor on Anchor {\n  id\n  kind\n  label\n  exact\n  prefix\n  suffix\n  value\n  confidence\n  createdAt\n  appClientId\n  descriptors\n  account {\n    id\n    __typename\n  }\n  message {\n    id\n    subject\n    __typename\n  }\n  __typename\n}\n\nquery GetAnchor($id: ID!) {\n  anchor(id: $id) {\n    ...Anchor\n    __typename\n  }\n}"
+
+
+class ListAnchorsQuery(BaseModel):
+    """No documentation found for this operation."""
+
+    anchors: tuple[Anchor, ...]
+    "Anchors in the messages of the visible mailboxes (filter by `message`, `kind`, a port's `requires`)."
+
+    class Arguments(BaseModel):
+        """Arguments for ListAnchors"""
+
+        filter: AnchorFilter | None = Field(default=None)
+        pagination: OffsetPaginationInput | None = Field(default=None)
+
+    class Meta:
+        """Meta class for ListAnchors"""
+
+        document = "fragment Anchor on Anchor {\n  id\n  kind\n  label\n  exact\n  prefix\n  suffix\n  value\n  confidence\n  createdAt\n  appClientId\n  descriptors\n  account {\n    id\n    __typename\n  }\n  message {\n    id\n    subject\n    __typename\n  }\n  __typename\n}\n\nquery ListAnchors($filter: AnchorFilter, $pagination: OffsetPaginationInput) {\n  anchors(filters: $filter, pagination: $pagination) {\n    ...Anchor\n    __typename\n  }\n}"
 
 
 class GetCategoryQuery(BaseModel):
@@ -4730,6 +4932,88 @@ class KuvertApi:
         return self.execute(
             PushMailChangesMutation, variables, task=task
         ).push_mail_changes
+
+    async def aset_anchors(
+        self,
+        message: IDCoercible,
+        anchors: list[AnchorInput],
+        task: TaskLike | None = None,
+    ) -> tuple[Anchor, ...]:
+        """SetAnchors
+         Put anchors on a message, replacing the ones this app put there before. Each
+         quotes the message's text (`textBody`); one it does not hold is refused.
+
+        Args:
+            message (ID): No description
+            anchors (list[AnchorInput]): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Anchor]
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["message"] = message
+        variables["anchors"] = anchors
+        return (
+            await self.aexecute(SetAnchorsMutation, variables, task=task)
+        ).set_anchors
+
+    def set_anchors(
+        self,
+        message: IDCoercible,
+        anchors: list[AnchorInput],
+        task: TaskLike | None = None,
+    ) -> tuple[Anchor, ...]:
+        """SetAnchors
+         Put anchors on a message, replacing the ones this app put there before. Each
+         quotes the message's text (`textBody`); one it does not hold is refused.
+
+        Args:
+            message (ID): No description
+            anchors (list[AnchorInput]): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Anchor]
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["message"] = message
+        variables["anchors"] = anchors
+        return self.execute(SetAnchorsMutation, variables, task=task).set_anchors
+
+    async def adelete_anchor(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """DeleteAnchor
+
+        Remove an anchor.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (
+            await self.aexecute(DeleteAnchorMutation, variables, task=task)
+        ).delete_anchor
+
+    def delete_anchor(self, id: IDCoercible, task: TaskLike | None = None) -> ID:
+        """DeleteAnchor
+
+        Remove an anchor.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            ID
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(DeleteAnchorMutation, variables, task=task).delete_anchor
 
     async def acreate_category(
         self,
@@ -7493,6 +7777,90 @@ class KuvertApi:
             variables["offset"] = offset
         return self.execute(SearchMailAccountsQuery, variables, task=task).options
 
+    async def aget_anchor(
+        self, id: IDCoercible, task: TaskLike | None = None
+    ) -> Anchor:
+        """GetAnchor
+
+        An anchor by id.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            Anchor
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return (await self.aexecute(GetAnchorQuery, variables, task=task)).anchor
+
+    def get_anchor(self, id: IDCoercible, task: TaskLike | None = None) -> Anchor:
+        """GetAnchor
+
+        An anchor by id.
+
+        Args:
+            id (ID): No description
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            Anchor
+        """
+        variables: dict[str, builtins.object] = {}
+        variables["id"] = id
+        return self.execute(GetAnchorQuery, variables, task=task).anchor
+
+    async def alist_anchors(
+        self,
+        filter: AnchorFilter | None | UnsetType = UNSET,
+        pagination: OffsetPaginationInput | None | UnsetType = UNSET,
+        task: TaskLike | None = None,
+    ) -> tuple[Anchor, ...]:
+        """ListAnchors
+
+        Anchors in the messages of the visible mailboxes (filter by `message`, `kind`, a port's `requires`).
+
+        Args:
+            filter (AnchorFilter | None, optional): No description.
+            pagination (OffsetPaginationInput | None, optional): No description.
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Anchor]
+        """
+        variables: dict[str, builtins.object] = {}
+        if filter is not UNSET:
+            variables["filter"] = filter
+        if pagination is not UNSET:
+            variables["pagination"] = pagination
+        return (await self.aexecute(ListAnchorsQuery, variables, task=task)).anchors
+
+    def list_anchors(
+        self,
+        filter: AnchorFilter | None | UnsetType = UNSET,
+        pagination: OffsetPaginationInput | None | UnsetType = UNSET,
+        task: TaskLike | None = None,
+    ) -> tuple[Anchor, ...]:
+        """ListAnchors
+
+        Anchors in the messages of the visible mailboxes (filter by `message`, `kind`, a port's `requires`).
+
+        Args:
+            filter (AnchorFilter | None, optional): No description.
+            pagination (OffsetPaginationInput | None, optional): No description.
+            task (rath.task.TaskLike, optional): The task this call is made for; the ambient one by default.
+
+        Returns:
+            list[Anchor]
+        """
+        variables: dict[str, builtins.object] = {}
+        if filter is not UNSET:
+            variables["filter"] = filter
+        if pagination is not UNSET:
+            variables["pagination"] = pagination
+        return self.execute(ListAnchorsQuery, variables, task=task).anchors
+
     async def aget_category(
         self, id: IDCoercible, task: TaskLike | None = None
     ) -> Category:
@@ -8800,6 +9168,7 @@ class KuvertApi:
             yield event.mailbox_syncs
 
 
+AnchorFilter.model_rebuild()
 CategoryFilter.model_rebuild()
 MailAccountFilter.model_rebuild()
 MailChangeFilter.model_rebuild()

@@ -1,0 +1,20 @@
+fragment Anchor on Anchor {
+  id
+  kind
+  label
+  exact
+  prefix
+  suffix
+  value
+  confidence
+  createdAt
+  appClientId
+  descriptors
+  account {
+    id
+  }
+  message {
+    id
+    subject
+  }
+}
