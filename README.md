@@ -55,7 +55,10 @@ from arkitekt import DescriptorOperator, Requires
 from kuvert.api.schema import Anchor
 
 AddressAnchor = Annotated[
-    Anchor, Requires(key="@kuvert/anchor_kind", operator=DescriptorOperator.EQUALS, value="address")
+    Anchor,
+    Requires(
+        key="@kuvert/anchor_kind", operator=DescriptorOperator.EQUALS, value="address"
+    ),
 ]
 ```
 
